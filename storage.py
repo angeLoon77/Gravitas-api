@@ -75,7 +75,6 @@ def _check_inventory(data: object) -> Dict[str, int]:
         clean[item] = qtd
     return clean
 
-
 UPSERT = """
 INSERT INTO sheets AS s (id, owner, name, attrs, inventory, conditions, hp, mp)
 VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
@@ -85,7 +84,6 @@ ON CONFLICT (id) DO UPDATE SET
     hp = EXCLUDED.hp, mp = EXCLUDED.mp, updated_at = now()
 WHERE s.owner IS NULL OR s.owner = EXCLUDED.owner
 """
-
 
 def save_sheet(id_: str, sheet: Sheet, owner: Optional[str] = None) -> None:
     """Salva (ou sobrescreve) a ficha 'id_' inteira."""
@@ -114,7 +112,6 @@ def save_sheet(id_: str, sheet: Sheet, owner: Optional[str] = None) -> None:
     if changed == 0:
         raise ValueError(f"sheet '{id_}' not found")
 
-
 def load_sheet(id_: str, owner: Optional[str] = None) -> Sheet:
     id_ = _check_id(id_)
     row = db.run(lambda conn: conn.execute(
@@ -136,7 +133,6 @@ def load_sheet(id_: str, owner: Optional[str] = None) -> Sheet:
         raise ValueError(f"Sheet '{id_}' is corrupted") from None
 
     return Sheet(row["name"], attrs, inventory, conditions, hp, mp)
-
 
 def list_sheets(owner: Optional[str] = None) -> List[Tuple[str, str]]:
     "Devolve [(id, nome), ...] ordenado por nome. Com owner, só as fichas dele."

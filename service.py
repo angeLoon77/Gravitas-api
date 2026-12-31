@@ -1,13 +1,3 @@
-"""Regras da ficha para o site. Não usa Flask, então dá para testar sozinho.
-
-O site (app.py) só traduz pedidos HTTP em chamadas destas funções. As regras de
-jogo vêm do SEU attributes.py (dados, PV, PM, defesas, condições); guardar e
-ler é com o storage.py; o limite de itens é do seu inventory.py.
-
-Toda função recebe o `owner` (id do usuário logado) como PRIMEIRO parâmetro e o
-repassa ao storage, que só deixa mexer nas fichas desse dono. Como não tem valor
-padrão, esquecer de passar o dono dá erro na hora, em vez de abrir fichas alheias.
-"""
 from typing import Any, Dict, List, Optional, Tuple
 
 import storage
