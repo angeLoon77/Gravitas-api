@@ -10,4 +10,4 @@ psycopg-binary==3.3.11
 psycopg-pool==3.3.4
 typing_extensions==4.16.0
 tzdata==2026.6
-Werkzeug==3.1.9p
+Werkzeug==3.1.9
