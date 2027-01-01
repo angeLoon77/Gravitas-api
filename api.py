@@ -1,3 +1,18 @@
+"""API da ficha: só rotas JSON, nenhuma página HTML.
+
+É um Blueprint do Flask que o app.py monta em /api. Aqui entram só pedidos HTTP,
+traduzidos em chamadas ao login.py (contas) e ao service.py (fichas). Nenhuma
+regra de jogo mora aqui, e nada deste arquivo sabe que existe um site: quem
+entrega a página é o app.py.
+
+Como o login funciona (dois jeitos, e as rotas aceitam qualquer um):
+  - TOKEN: login e cadastro devolvem um token assinado, que o front manda em cada
+    pedido no cabeçalho "Authorization: Bearer <token>". É o jeito para um front
+    hospedado em outro endereço (precisa de FICHA_ALLOWED_ORIGINS no app.py).
+  - COOKIE: o Flask também guarda o id do usuário num cookie ASSINADO (a "sessão"),
+    para um site servido pelo mesmo endereço da API.
+Nos dois, as rotas de ficha usam o id do usuário como dono. A senha nunca é guardada.
+"""
 from typing import Optional
 
 from flask import Blueprint, abort, current_app, jsonify, request, session
@@ -71,6 +86,15 @@ def _sem_login(_err):
     return jsonify(error="Login required."), 401
 
 
+@bp.errorhandler(auth.TooManyAttempts)
+def _muitas_tentativas(err):
+    """Erros demais no login: 429, com quantos segundos esperar no corpo e em Retry-After."""
+    response = jsonify(error=str(err), retry_after=err.retry_after)
+    response.status_code = 429
+    response.headers["Retry-After"] = str(err.retry_after)
+    return response
+
+
 # ------------------------------------------------------------------- conta
 def _credentials() -> tuple:
     body = _json()
@@ -101,6 +125,8 @@ def login():
     username, password = _credentials()
     try:
         user_id = auth.login_user(username, password)
+    except auth.TooManyAttempts:
+        raise                                      # vira 429 no handler acima
     except ValueError as err:
         return jsonify(error=str(err)), 401        # mensagem igual para qualquer falha
     _start_session(user_id, username.strip().lower())

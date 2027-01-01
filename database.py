@@ -1,3 +1,16 @@
+"""Conexão com o Postgres (Neon) e criação das tabelas.
+
+A string de conexão vem da variável de ambiente DATABASE_URL. No Neon, use no app
+a string "pooled" (o host tem -pooler no nome).
+
+O que este módulo resolve:
+  - um pool de conexões por processo (o gunicorn cria um por worker);
+  - tentar de novo quando a conexão cai: no plano gratuito o Neon suspende o banco
+    depois de alguns minutos parado, e o primeiro acesso depois disso pode falhar
+    ou demorar;
+  - criar as tabelas se ainda não existirem, com uma trava para que os workers
+    não briguem ao subir ao mesmo tempo.
+"""
 import atexit
 import os
 import threading
@@ -33,6 +46,14 @@ CREATE TABLE IF NOT EXISTS sheets (
 );
 
 CREATE INDEX IF NOT EXISTS sheets_owner_idx ON sheets (owner);
+
+CREATE TABLE IF NOT EXISTS login_failures (
+    id        bigserial PRIMARY KEY,
+    username  text NOT NULL,
+    at        timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS login_failures_username_at_idx ON login_failures (username, at);
 """
 
 _lock = threading.Lock()
@@ -92,6 +113,11 @@ def _ready_pool() -> ConnectionPool:
 
 
 def run(action):
+    """Executa action(conn) numa conexão do pool e devolve o resultado.
+
+    Dá commit se tudo certo e rollback se der erro. Se a conexão cair (Neon
+    acordando, por exemplo), tenta de novo algumas vezes antes de desistir.
+    """
     def attempt():
         with _ready_pool().connection() as conn:
             return action(conn)
