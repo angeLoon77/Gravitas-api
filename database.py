@@ -12,6 +12,7 @@ O que este módulo resolve:
     não briguem ao subir ao mesmo tempo.
 """
 import atexit
+import logging
 import os
 import threading
 import time
@@ -20,8 +21,15 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-RETRIES = 3          # tentativas extras depois da primeira (esperas de 0,5s, 1s, 2s)
-LOCK_ID = 727_274    # número qualquer, só para a trava do CREATE TABLE
+log = logging.getLogger("gravitas.db")
+
+# Quanto esperar pelo banco. O pior caso de uma chamada é (RETRIES + 1) x POOL_TIMEOUT mais as
+# pausas entre tentativas: 3 x 12 + 1,5 = 37,5 s. Isso PRECISA ficar abaixo dos 60 s do gunicorn
+# e do cliente, senão a tela fica parada em "Conectando..." em vez de mostrar um erro.
+RETRIES = 2            # tentativas extras depois da primeira (pausas de 0,5 s e 1 s)
+CONNECT_TIMEOUT = 10   # segundos para o banco atender uma conexão nova
+POOL_TIMEOUT = 12      # segundos esperando uma conexão do pool ficar disponível
+LOCK_ID = 727_274      # número qualquer, só para a trava do CREATE TABLE
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -66,7 +74,8 @@ def _retry(action):
     for attempt in range(RETRIES + 1):
         try:
             return action()
-        except psycopg.OperationalError:
+        except psycopg.OperationalError as err:
+            log.warning("banco indisponível (tentativa %s de %s): %s", attempt + 1, RETRIES + 1, err)
             if attempt == RETRIES:
                 raise
             time.sleep(delay)
@@ -81,12 +90,13 @@ def _make_pool() -> ConnectionPool:
         url,
         min_size=0,                           # sem conexão parada: o Neon pode suspender
         max_size=int(os.environ.get("DB_POOL_MAX", "5")),
+        timeout=POOL_TIMEOUT,                 # espera máxima por uma conexão (o padrão é 30 s)
         max_idle=240,                         # fecha conexões ociosas antes dos 5 min do Neon
         check=ConnectionPool.check_connection,   # descarta conexão morta antes de entregar
         kwargs={
             "row_factory": dict_row,
             "prepare_threshold": None,        # necessário atrás do pooler (PgBouncer) do Neon
-            "connect_timeout": 15,
+            "connect_timeout": CONNECT_TIMEOUT,
         },
         open=False,
     )
@@ -95,21 +105,21 @@ def _make_pool() -> ConnectionPool:
 
 
 def _ready_pool() -> ConnectionPool:
+    """O pool, com as tabelas já criadas. Uma tentativa por chamada: quem repete é o run()."""
     global _pool, _ready
     if _ready:
         return _pool
-    with _lock:
+    with _lock:                        # a trava cobre só a criação do pool (rápida)...
         if _pool is None:
             _pool = _make_pool()
-        if not _ready:
-            def create_tables():
-                with _pool.connection() as conn:
-                    # trava até o fim da transação: um worker cria, os outros esperam
-                    conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_ID,))
-                    conn.execute(SCHEMA)
-            _retry(create_tables)
-            _ready = True
-        return _pool
+        pool = _pool
+    # ...e NÃO a espera pelo banco: threads em paralelo não formam fila, e quem serializa a
+    # criação das tabelas é o próprio Postgres (a trava abaixo vale entre threads e workers)
+    with pool.connection() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_ID,))
+        conn.execute(SCHEMA)
+    _ready = True
+    return pool
 
 
 def run(action):
@@ -122,6 +132,15 @@ def run(action):
         with _ready_pool().connection() as conn:
             return action(conn)
     return _retry(attempt)
+
+
+def ping() -> None:
+    """Testa a conexão com o banco, sem pool e sem tentar de novo (usado em /api/health)."""
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        raise RuntimeError("DATABASE_URL is not set")
+    with psycopg.connect(url, connect_timeout=CONNECT_TIMEOUT) as conn:
+        conn.execute("SELECT 1")
 
 
 def close() -> None:

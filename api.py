@@ -18,6 +18,7 @@ from typing import Optional
 from flask import Blueprint, abort, current_app, jsonify, request, session
 from itsdangerous import BadData, URLSafeTimedSerializer
 
+import database as db
 import login as auth
 import service
 
@@ -93,6 +94,17 @@ def _muitas_tentativas(err):
     response.status_code = 429
     response.headers["Retry-After"] = str(err.retry_after)
     return response
+
+
+@bp.get("/health")
+def health():
+    """Para conferir o deploy: a API respondeu e o banco atendeu? Não pede login."""
+    try:
+        db.ping()
+    except Exception:
+        current_app.logger.exception("health: o banco não respondeu")     # o detalhe fica só no log
+        return jsonify(api="ok", db="error"), 503
+    return jsonify(api="ok", db="ok")
 
 
 # ------------------------------------------------------------------- conta

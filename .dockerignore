@@ -6,4 +6,4 @@ instance
 sheets
 users
 .env
-test_*.py
+tests
